@@ -27,7 +27,7 @@ jobs:
 
       - name: Copy BAK file to SQL Container & Restore
         run: |
-          CONTAINER_ID=$(docker ps -qf "ancestor=https://microsoft.com")
+          CONTAINER_ID=$(docker ps -qf "ancestor=microsoft.com")
           docker cp HR_Database.bak $CONTAINER_ID:/var/opt/mssql/data/HR_Database.bak
           
           docker exec $CONTAINER_ID /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "StrongPassword123!" -C -Q "
