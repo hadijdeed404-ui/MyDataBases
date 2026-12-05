@@ -1,7 +1,7 @@
 name: Convert SQL 2022 BAK to SQL 2005 Script
 
 on:
-  workflow_dispatch: # لتشغيل العملية يدوياً متى أردت
+  workflow_dispatch:
 
 jobs:
   convert-db:
@@ -30,10 +30,6 @@ jobs:
           CONTAINER_ID=$(docker ps -qf "ancestor=https://microsoft.com")
           docker cp HR_Database.bak $CONTAINER_ID:/var/opt/mssql/data/HR_Database.bak
           
-          # معرفة أسماء الملفات المنطقية داخل النسخة الاحتياطية
-          docker exec $CONTAINER_ID /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "StrongPassword123!" -C -Q "RESTORE FILELISTONLY FROM DISK = '/var/opt/mssql/data/HR_Database.bak'"
-          
-          # استعادة قاعدة البيانات (تم ضبط الأسماء المنطقية بناءً على فحص ملفك السابق: HR_DB و HR_DB_log)
           docker exec $CONTAINER_ID /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "StrongPassword123!" -C -Q "
           RESTORE DATABASE HR_DB 
           FROM DISK = '/var/opt/mssql/data/HR_Database.bak'
@@ -48,13 +44,14 @@ jobs:
           Set-DbatoolsConfig -FullName sql.connection.trustcert -Value $true -Register
           
           $options = New-DbaScriptingOption
-          $options.TargetServerVersion = [Microsoft.SqlServer.Management.Smo.SqlServerVersion]::Version90 # Version90 = SQL Server 2005
+          $options.TargetServerVersion = [Microsoft.SqlServer.Management.Smo.SqlServerVersion]::Version90
           $options.ScriptSchema = $true
           $options.ScriptData = $true
           $options.NoCollation = $true
           $options.IncludeIfNotExists = $false
           
-          Get-DbaDbTable -SqlInstance "localhost,1433" -SqlCredential (New-Object System.Management.Automation.PSCredential("sa", (ConvertTo-SecureString "StrongPassword123!" -AsPlainText -Force))) -Database "HR_DB" | Export-DbaScript -FilePath "HR_Database_2005.sql" -ScriptingOptionsObject $options
+          $cred = New-Object System.Management.Automation.PSCredential("sa", (ConvertTo-SecureString "StrongPassword123!" -AsPlainText -Force))
+          Get-DbaDbTable -SqlInstance "localhost,1433" -SqlCredential $cred -Database "HR_DB" | Export-DbaScript -FilePath "HR_Database_2005.sql" -ScriptingOptionsObject $options
 
       - name: Upload SQL 2005 Script as Artifact
         uses: actions/upload-artifact@v4
