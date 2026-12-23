@@ -1,4 +1,4 @@
-name: Convert SQL 2022 BAK to SQL 2005 Script
+name: Restore BAK and Export SQL Script
 
 on:
   workflow_dispatch:
@@ -11,45 +11,63 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Start SQL Server 2022 & Restore BAK
+      - name: Start SQL Server & Restore BAK
+        env:
+          SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
         run: |
-          REG="mcr"
-          DOM="microsoft"
-          EXT="com"
-          IMG="${REG}.${DOM}.${EXT}/mssql/server:2022-latest"
-          
-          docker run -e "ACCEPT_EULA=Y" -e "MSSQL_SA_PASSWORD=StrongPassword123!" -p 1433:1433 --name sql2022 -d $IMG
-          
-          echo "Waiting for SQL Server to start..."
-          sleep 20
-          
-          docker cp HR_Database.bak sql2022:/var/opt/mssql/data/Shop_Database.bak
-          
-          docker exec sql2022 /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "StrongPassword123!" -C -Q "
-          RESTORE DATABASE SH_DB 
-          FROM DISK = '/var/opt/mssql/data/Shop_Database.bak'
-          WITH MOVE 'HR_DB' TO '/var/opt/mssql/data/SH_DB.mdf',
-          MOVE 'HR_DB_log' TO '/var/opt/mssql/data/SH_DB_log.ldf',
-          REPLACE;"
+          docker run -e "ACCEPT_EULA=Y" \
+            -e "MSSQL_SA_PASSWORD=${SA_PASSWORD}" \
+            -p 1433:1433 \
+            --name sqlserver \
+            -d mcr.microsoft.com/mssql/server:2022-latest
 
-      - name: Install dbatools & Export Script for SQL 2005
+          echo "Waiting for SQL Server to be ready..."
+          for i in {1..30}; do
+            if docker exec sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "${SA_PASSWORD}" -C -Q "SELECT 1" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 3
+          done
+
+          docker cp Shop_Database.bak sqlserver:/var/opt/mssql/data/Shop_Database.bak
+
+          # التحقق من الأسماء المنطقية داخل النسخة الاحتياطية أولاً
+          docker exec sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "${SA_PASSWORD}" -C -Q "
+          RESTORE FILELISTONLY FROM DISK = '/var/opt/mssql/data/Shop_Database.bak';"
+
+          # استعادة القاعدة (عدّل LogicalName إذا اختلف عن Shop_Database)
+          docker exec sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "${SA_PASSWORD}" -C -Q "
+          RESTORE DATABASE [Shop_Database]
+          FROM DISK = '/var/opt/mssql/data/Shop_Database.bak'
+          WITH
+            MOVE 'Shop_Database' TO '/var/opt/mssql/data/Shop_Database.mdf',
+            MOVE 'Shop_Database_log' TO '/var/opt/mssql/data/Shop_Database_log.ldf',
+            REPLACE;"
+
+      - name: Export Schema & Data Script
         shell: pwsh
+        env:
+          SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
         run: |
           Install-Module dbatools -Force -Scope CurrentUser
           Set-DbatoolsConfig -FullName sql.connection.trustcert -Value $true -Register
-          
+
           $options = New-DbaScriptingOption
-          $options.TargetServerVersion = [Microsoft.SqlServer.Management.Smo.SqlServerVersion]::Version90
+          # استخدم إصداراً حديثاً متوافقاً مع بيئتك بدل Version90 (SQL 2005)
+          $options.TargetServerVersion = [Microsoft.SqlServer.Management.Smo.SqlServerVersion]::Version160
           $options.ScriptSchema = $true
           $options.ScriptData = $true
           $options.NoCollation = $true
           $options.IncludeIfNotExists = $false
-          
-          $cred = New-Object System.Management.Automation.PSCredential("sa", (ConvertTo-SecureString "StrongPassword123!" -AsPlainText -Force))
-          Get-DbaDbTable -SqlInstance "localhost,1433" -SqlCredential $cred -Database "HR_DB" | Export-DbaScript -FilePath "SH_Database_2005.sql" -ScriptingOptionsObject $options
 
-      - name: Upload SQL 2005 Script as Artifact
+          $sec = ConvertTo-SecureString $env:SA_PASSWORD -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential("sa", $sec)
+
+          Get-DbaDbTable -SqlInstance "localhost,1433" -SqlCredential $cred -Database "Shop_Database" |
+            Export-DbaScript -FilePath "Shop_Database_script.sql" -ScriptingOptionsObject $options
+
+      - name: Upload SQL Script as Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SH_Database_2005_SQL
-          path: SH_Database_2005.sql
+          name: Shop_Database_SQL
+          path: Shop_Database_script.sql
